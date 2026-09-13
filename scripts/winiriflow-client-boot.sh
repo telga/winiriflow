@@ -85,20 +85,47 @@ X-GNOME-Autostart-enabled=true
 StartupNotify=false
 EOF
 
+    rm -f "$HOME/.config/autostart/WiniriFlow-Client.desktop"
     if command -v systemctl >/dev/null 2>&1; then
+        systemctl --user disable --now winiriflow-client.service >/dev/null 2>&1 || true
         systemctl --user daemon-reload
-        systemctl --user enable --now winiriflow-client.service || \
-            systemctl --user enable winiriflow-client.service
     fi
 
-    echo "Installed. Next login starts WiniriFlow with no terminal."
-    echo "Niri: add this to ~/.config/niri/config.kdl"
+    ensure_niri_jp
+
+    echo "Installed binary only. One copy at login — add this to ~/.config/niri/config.kdl:"
     echo "  spawn-at-startup \"$HOME/.local/bin/winiriflow-client-boot\""
-    echo "Greeter: see scripts/winiriflow-greeter.sh"
+    echo "Do not also enable the systemd unit or a .desktop autostart."
+    echo "Greeter: copy scripts/winiriflow-greeter.sh to /usr/local/bin/winiriflow-greeter"
+    echo "Super after reboot: sudo $SCRIPT_DIR/install-uinput.sh"
+}
+
+ensure_niri_jp() {
+    niri="$HOME/.config/niri/config.kdl"
+    [ -f "$niri" ] || return 0
+    if grep -q 'layout "jp"' "$niri"; then
+        return 0
+    fi
+    if grep -q 'xkb {' "$niri"; then
+        return 0
+    fi
+    printf '\ninput {\n    keyboard {\n        xkb {\n            layout "jp"\n        }\n    }\n}\n' >>"$niri"
+}
+
+already_running() {
+    if command -v pgrep >/dev/null 2>&1; then
+        pgrep -u "$(id -u)" -f 'winiriflow-client( |$)' >/dev/null 2>&1
+    else
+        return 1
+    fi
 }
 
 run_client() {
     find_client
+    if already_running; then
+        echo "WiniriFlow client already running"
+        exit 0
+    fi
     if [ -n "${WAYLAND_DISPLAY:-}" ]; then
         exec "$CLIENT" --tray
     fi

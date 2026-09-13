@@ -29,6 +29,7 @@ static LAST_RAW_MS: AtomicU64 = AtomicU64::new(0);
 static RAW_OK: AtomicBool = AtomicBool::new(false);
 static RAW_HWND: AtomicIsize = AtomicIsize::new(0);
 static MODS: AtomicU32 = AtomicU32::new(0);
+static SUPER_DOWN: AtomicBool = AtomicBool::new(false);
 static AWAY_GEOM: Mutex<Option<AwayGeom>> = Mutex::new(None);
 
 #[derive(Clone, Copy)]
@@ -135,6 +136,7 @@ fn force_return_to_park() {
     CONTROLLING.store(false, Ordering::SeqCst);
     *AWAY_GEOM.lock().unwrap_or_else(|e| e.into_inner()) = None;
     MODS.store(0, Ordering::SeqCst);
+    SUPER_DOWN.store(false, Ordering::SeqCst);
     set_local();
     send_proto(Message::Leave);
     emit(HostEvent::EmergencyReturn);
@@ -144,6 +146,7 @@ fn force_return_to(x: i32, y: i32) {
     CONTROLLING.store(false, Ordering::SeqCst);
     *AWAY_GEOM.lock().unwrap_or_else(|e| e.into_inner()) = None;
     MODS.store(0, Ordering::SeqCst);
+    SUPER_DOWN.store(false, Ordering::SeqCst);
     set_local();
     send_proto(Message::Leave);
     warp(x, y);
@@ -239,7 +242,6 @@ unsafe fn trap_cursor(park_x: i32, park_y: i32) {
         bottom: park_y + 2,
     };
     let _ = ClipCursor(Some(&rect));
-    hide_system_cursors();
 }
 
 #[cfg(windows)]
@@ -330,12 +332,20 @@ fn hook_thread() {
         .unwrap_or_default();
         let _ = ShowWindow(hwnd, SW_HIDE);
 
-        let devices = [RAWINPUTDEVICE {
-            usUsagePage: 0x01,
-            usUsage: 0x02,
-            dwFlags: RIDEV_INPUTSINK,
-            hwndTarget: hwnd,
-        }];
+        let devices = [
+            RAWINPUTDEVICE {
+                usUsagePage: 0x01,
+                usUsage: 0x02,
+                dwFlags: RIDEV_INPUTSINK,
+                hwndTarget: hwnd,
+            },
+            RAWINPUTDEVICE {
+                usUsagePage: 0x01,
+                usUsage: 0x06,
+                dwFlags: RIDEV_INPUTSINK,
+                hwndTarget: hwnd,
+            },
+        ];
         RAW_HWND.store(hwnd.0 as isize, Ordering::SeqCst);
         RAW_OK.store(
             RegisterRawInputDevices(&devices, std::mem::size_of::<RAWINPUTDEVICE>() as u32).is_ok()
@@ -343,6 +353,7 @@ fn hook_thread() {
             Ordering::SeqCst,
         );
 
+        restore_system_cursors();
         let mouse = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_proc), None, 0);
         let key = SetWindowsHookExW(WH_KEYBOARD_LL, Some(key_proc), None, 0);
         let mut msg = MSG::default();
@@ -356,6 +367,7 @@ fn hook_thread() {
         if let Ok(h) = key {
             let _ = UnhookWindowsHookEx(h);
         }
+        restore_system_cursors();
     }
 }
 
@@ -367,7 +379,8 @@ unsafe extern "system" fn raw_wnd_proc(
     lparam: windows::Win32::Foundation::LPARAM,
 ) -> windows::Win32::Foundation::LRESULT {
     use windows::Win32::UI::Input::{
-        GetRawInputData, HRAWINPUT, RAWINPUT, RAWINPUTHEADER, RID_INPUT, RIM_TYPEMOUSE,
+        GetRawInputData, HRAWINPUT, RAWINPUT, RAWINPUTHEADER, RID_INPUT, RIM_TYPEKEYBOARD,
+        RIM_TYPEMOUSE,
     };
     use windows::Win32::UI::WindowsAndMessaging::{DefWindowProcW, WM_HOTKEY, WM_INPUT};
 
@@ -392,7 +405,15 @@ unsafe extern "system" fn raw_wnd_proc(
             ) != u32::MAX
             {
                 let raw = &*(buf.as_ptr() as *const RAWINPUT);
-                if raw.header.dwType == RIM_TYPEMOUSE.0 {
+                if raw.header.dwType == RIM_TYPEKEYBOARD.0 {
+                    let kb = raw.data.keyboard;
+                    let vk = kb.VKey as u32;
+                    let make = kb.MakeCode as u32;
+                    let up = (kb.Flags as u32 & 1) != 0;
+                    if vk == 0x5B || vk == 0x5C || make == 0x5B || make == 0x5C {
+                        send_super(!up);
+                    }
+                } else if raw.header.dwType == RIM_TYPEMOUSE.0 {
                     let mouse = raw.data.mouse;
                     if mouse.usFlags.0 & 0x01 == 0 {
                         let dx = mouse.lLastX;
@@ -409,44 +430,6 @@ unsafe extern "system" fn raw_wnd_proc(
         return windows::Win32::Foundation::LRESULT(0);
     }
     DefWindowProcW(hwnd, msg, wparam, lparam)
-}
-
-#[cfg(windows)]
-unsafe fn hide_system_cursors() {
-    use windows::Win32::UI::WindowsAndMessaging::{
-        CreateCursor, SetSystemCursor, OCR_APPSTARTING, OCR_CROSS, OCR_HAND, OCR_IBEAM, OCR_NO,
-        OCR_NORMAL, OCR_SIZEALL, OCR_SIZENESW, OCR_SIZENS, OCR_SIZENWSE, OCR_SIZEWE, OCR_WAIT,
-    };
-
-    let and = [0xFFu8; 128];
-    let xor = [0u8; 128];
-    for id in [
-        OCR_NORMAL,
-        OCR_IBEAM,
-        OCR_WAIT,
-        OCR_CROSS,
-        OCR_SIZENWSE,
-        OCR_SIZENESW,
-        OCR_SIZEWE,
-        OCR_SIZENS,
-        OCR_SIZEALL,
-        OCR_NO,
-        OCR_HAND,
-        OCR_APPSTARTING,
-    ] {
-        let Ok(copy) = CreateCursor(
-            None,
-            0,
-            0,
-            32,
-            32,
-            and.as_ptr().cast(),
-            xor.as_ptr().cast(),
-        ) else {
-            continue;
-        };
-        let _ = SetSystemCursor(copy, id);
-    }
 }
 
 #[cfg(windows)]
@@ -555,6 +538,23 @@ fn emit_button(button: u8, pressed: bool) {
     }
 }
 
+fn send_super(pressed: bool) {
+    if SUPER_DOWN.swap(pressed, Ordering::SeqCst) == pressed {
+        return;
+    }
+    let mods = track_mods(0x5B, pressed);
+    send_proto(Message::Key {
+        code: 125,
+        pressed,
+    });
+    send_proto(Message::Modifiers {
+        depressed: mods,
+        latched: 0,
+        locked: 0,
+        group: 0,
+    });
+}
+
 fn track_mods(vk: u32, pressed: bool) -> u32 {
     let bit = match vk {
         0x10 | 0xA0 | 0xA1 => 1,   // Shift
@@ -625,7 +625,10 @@ unsafe extern "system" fn key_proc(
             extended,
         });
         if away {
-            if let Some(code) = crate::keys::vk_to_evdev(info.vkCode, extended) {
+            if info.vkCode == 0x5B || info.vkCode == 0x5C || info.scanCode == 0x5B || info.scanCode == 0x5C
+            {
+                send_super(pressed);
+            } else if let Some(code) = crate::keys::vk_to_evdev(info.vkCode, extended) {
                 let mods = track_mods(info.vkCode, pressed);
                 send_proto(Message::Key { code, pressed });
                 send_proto(Message::Modifiers {

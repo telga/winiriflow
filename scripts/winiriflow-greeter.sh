@@ -1,20 +1,11 @@
 #!/bin/sh
-# Run WiniriFlow on the greetd login screen, then start the real greeter.
+# Run WiniriFlow on the greetd login screen, then the real greeter.
+# Do NOT exec the greeter — that orphans the client after login.
 #
 # /etc/greetd/config.toml:
 #   [default_session]
-#   command = "/usr/local/bin/winiriflow-greeter -- tuigreet --cmd niri-session"
+#   command = "/usr/local/bin/winiriflow-greeter -- tuigreet --time --remember --remember-session --sessions /usr/share/wayland-sessions"
 #   user = "greeter"
-#
-# Copy your working PSK/IP to a system config the greeter user can read:
-#   sudo mkdir -p /etc/winiriflow
-#   sudo cp ~/.config/winiriflow/config.toml /etc/winiriflow/config.toml
-#   sudo chmod 644 /etc/winiriflow/config.toml
-#
-# Greeter needs /dev/uinput:
-#   echo 'KERNEL=="uinput", GROUP="input", MODE="0660"' | sudo tee /etc/udev/rules.d/99-uinput.rules
-#   sudo usermod -aG input greeter
-#   sudo udevadm control --reload-rules
 
 set -eu
 
@@ -41,7 +32,11 @@ export WINIRIFLOW_CONFIG="${WINIRIFLOW_CONFIG:-/etc/winiriflow/config.toml}"
 
 "$CLIENT" --headless &
 CLIENT_PID=$!
-trap 'kill "$CLIENT_PID" 2>/dev/null || true' EXIT INT TERM
+cleanup() {
+    kill "$CLIENT_PID" 2>/dev/null || true
+    wait "$CLIENT_PID" 2>/dev/null || true
+}
+trap cleanup EXIT INT TERM
 
 if [ "$#" -eq 0 ]; then
     wait "$CLIENT_PID"
@@ -51,4 +46,10 @@ fi
 if [ "$1" = "--" ]; then
     shift
 fi
-exec "$@"
+
+# Child, not exec — so cleanup runs when you log in.
+"$@"
+status=$?
+cleanup
+trap - EXIT INT TERM
+exit "$status"

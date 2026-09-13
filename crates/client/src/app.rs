@@ -51,6 +51,7 @@ pub struct App {
 impl App {
     pub fn new(start_hidden: bool) -> (Self, Task<Message>) {
         let config = Config::load();
+        config.persist_layout();
         let (net_tx, net_cmd_rx) = mpsc::channel();
         let (net_ev_tx, net_rx) = mpsc::channel();
 

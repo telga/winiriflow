@@ -49,14 +49,30 @@ impl Config {
     }
 
     pub fn load() -> Self {
+        let mut cfg = Self::default();
         for path in load_paths() {
             if let Ok(text) = std::fs::read_to_string(&path) {
-                if let Ok(cfg) = toml::from_str::<Config>(&text) {
-                    return cfg;
+                if let Ok(parsed) = toml::from_str::<Config>(&text) {
+                    cfg = parsed;
+                    break;
                 }
             }
         }
-        Self::default()
+        if cfg.layout.trim().is_empty() {
+            cfg.layout = default_layout();
+        }
+        cfg
+    }
+
+    pub fn persist_layout(&self) {
+        let Ok(path) = Self::user_path() else {
+            return;
+        };
+        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        if text.contains("layout") {
+            return;
+        }
+        let _ = self.save();
     }
 
     pub fn save(&self) -> Result<()> {

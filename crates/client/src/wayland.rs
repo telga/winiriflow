@@ -95,6 +95,7 @@ pub fn run(rx: Receiver<Inject>, ev_tx: Sender<InjectEvent>) -> Result<()> {
 
     let mut extras_ready = false;
     let mut last_beat = std::time::Instant::now();
+    let mut last_uinput_try = std::time::Instant::now();
     loop {
         let mut applied = 0u64;
         match rx.recv_timeout(std::time::Duration::from_millis(2)) {
@@ -135,6 +136,17 @@ pub fn run(rx: Receiver<Inject>, ev_tx: Sender<InjectEvent>) -> Result<()> {
             queue.flush()?;
             crate::clip::spawn_watch(ev_tx.clone(), state.clip_shared.clone());
             let _ = ev_tx.send(InjectEvent::Outputs(state.output_screens()));
+        }
+        if state.uinput_kbd.is_none()
+            && last_uinput_try.elapsed() >= std::time::Duration::from_secs(2)
+        {
+            last_uinput_try = std::time::Instant::now();
+            if let Some(dev) = crate::uinput_inject::open_uinput_keyboard() {
+                state.uinput_kbd = Some(dev);
+                let _ = ev_tx.send(InjectEvent::Backend(
+                    "pointer + uinput keys + wl-clipboard".into(),
+                ));
+            }
         }
         state.pull_clipboard(&conn);
         if last_beat.elapsed() >= std::time::Duration::from_millis(250) {
@@ -337,10 +349,44 @@ impl State {
             }
             Inject::Key { code, pressed } => {
                 self.note_mod(code, pressed);
-                if let Some(dev) = self.uinput_kbd.as_mut() {
-                    crate::uinput_inject::emit_key(dev, code, pressed);
-                } else if let Some(keyboard) = &self.keyboard {
-                    keyboard.key(t, code as u32, if pressed { 1 } else { 0 });
+                let is_super = matches!(code, 125 | 126);
+                let is_mod = matches!(code, 29 | 42 | 54 | 56 | 97 | 100 | 125 | 126);
+                let super_down = self.xkb_mods & 64 != 0;
+                if is_super && self.uinput_kbd.is_none() {
+                    self.uinput_kbd = crate::uinput_inject::open_uinput_keyboard();
+                }
+                // Super + the rest of a Super chord go to uinput so Niri
+                // binds see one physical keyboard. Also send Super on the
+                // virtual keyboard so in-app Super+… still has Mod4.
+                if is_super || super_down {
+                    if let Some(dev) = self.uinput_kbd.as_mut() {
+                        crate::uinput_inject::emit_key(dev, code, pressed);
+                    }
+                    if is_super {
+                        if let Some(keyboard) = &self.keyboard {
+                            keyboard.key(t, code as u32, if pressed { 1 } else { 0 });
+                            keyboard.modifiers(self.xkb_mods, 0, 0, 0);
+                        }
+                    }
+                } else {
+                    if let Some(keyboard) = &self.keyboard {
+                        if !is_mod {
+                            keyboard.modifiers(self.xkb_mods, 0, 0, 0);
+                        }
+                        keyboard.key(t, code as u32, if pressed { 1 } else { 0 });
+                        if is_mod {
+                            keyboard.modifiers(self.xkb_mods, 0, 0, 0);
+                        }
+                    }
+                    if is_mod {
+                        if let Some(dev) = self.uinput_kbd.as_mut() {
+                            crate::uinput_inject::emit_key(dev, code, pressed);
+                        }
+                    } else if self.keyboard.is_none() {
+                        if let Some(dev) = self.uinput_kbd.as_mut() {
+                            crate::uinput_inject::emit_key(dev, code, pressed);
+                        }
+                    }
                 }
             }
             Inject::Modifiers { .. } => {}

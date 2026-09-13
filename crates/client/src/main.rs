@@ -23,6 +23,10 @@ fn main() -> iced::Result {
         .init();
 
     let args: Vec<String> = std::env::args().collect();
+    if !args.iter().any(|a| a == "--force") && !take_instance_lock() {
+        tracing::warn!("another WiniriFlow client is already running; exiting");
+        return Ok(());
+    }
     let headless = args.iter().any(|a| a == "--headless" || a == "--greeter")
         || (args.iter().any(|a| a == "--tray" || a == "--hidden")
             && std::env::var_os("WAYLAND_DISPLAY").is_none());
@@ -45,4 +49,22 @@ fn main() -> iced::Result {
         .font(theme::FONT_BYTES)
         .default_font(Font::with_name(theme::FONT_NAME))
         .run_with(move || app::App::new(start_hidden))
+}
+
+fn take_instance_lock() -> bool {
+    use rustix::fs::{flock, FlockOperation};
+    use std::fs::OpenOptions;
+
+    let dir = std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/tmp".into());
+    let path = format!("{dir}/winiriflow-client.lock");
+    let Ok(file) = OpenOptions::new().create(true).write(true).open(&path) else {
+        return true;
+    };
+    match flock(&file, FlockOperation::NonBlockingLockExclusive) {
+        Ok(()) => {
+            std::mem::forget(file);
+            true
+        }
+        Err(_) => false,
+    }
 }

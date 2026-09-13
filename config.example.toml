@@ -1,0 +1,15 @@
+# Host (%APPDATA%\winiriflow\config.toml)
+bind = "0.0.0.0"
+port = 24808
+psk = "change-me"
+client_name = "niri"
+client_x = 1920
+client_y = 0
+autostart = true
+
+# Client (~/.config/winiriflow/config.toml)
+# host = "192.168.1.10"
+# port = 24808
+# psk = "change-me"
+# name = "niri"
+# autostart = true

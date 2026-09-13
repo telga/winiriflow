@@ -1,0 +1,7 @@
+host = "10.0.0.6"
+port = 24808
+psk = "change-me"
+name = "niri"
+autostart = true
+auto_connect = true
+layout = "jp"

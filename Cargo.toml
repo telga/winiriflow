@@ -1,0 +1,38 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/protocol",
+    "crates/layout",
+    "crates/theme",
+    "crates/tray",
+    "crates/server",
+    "crates/client",
+]
+default-members = [
+    "crates/protocol",
+    "crates/layout",
+    "crates/theme",
+    "crates/tray",
+    "crates/server",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/winiriflow/winiriflow"
+
+[workspace.dependencies]
+anyhow = "1"
+bincode = "1"
+directories = "5"
+iced = { version = "0.13", default-features = false, features = ["wgpu", "tiny-skia", "tokio", "advanced", "canvas", "image"] }
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["full"] }
+toml = "0.8"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+protocol = { path = "crates/protocol" }
+layout = { path = "crates/layout" }
+theme = { path = "crates/theme" }
+winiriflow-tray = { path = "crates/tray" }
